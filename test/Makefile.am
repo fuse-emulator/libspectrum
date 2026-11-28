@@ -57,7 +57,8 @@ test_test_SOURCES = \
 
 # The test program links the static archive to exercise private helpers.
 # On Windows, avoid dllimport declarations for the archive's public symbols.
-test_test_CFLAGS = -DSRCDIR='"$(srcdir)"' -DLIBSPECTRUM_EXPORTS
+test_test_CFLAGS = -DSRCDIR='"$(srcdir)"' -DBUILDDIR='"$(builddir)"' \
+	-DLIBSPECTRUM_EXPORTS
 
 test_test_DEPENDENCIES = libspectrum.la \
 			 test/complete-tzx.tzx \

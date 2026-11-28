@@ -395,7 +395,7 @@ filesystem_codecs(void)
                                      LIBSPECTRUM_WAV_SAMPLE_UNSIGNED_8, 0));
   REQUIRE(!writer && r.closes == before + 1); r.transfer_error = 0;
   REQUIRE(r.opens == r.closes);
-  REQUIRE(!fixture(&r, SRCDIR "/test/wav-mono-threshold.wav"));
+  REQUIRE(!fixture(&r, BUILDDIR "/test/wav-mono-threshold.wav"));
   REQUIRE(!libspectrum_wav_reader_open(&reader, "ram", &rate, &frames));
   CHECK_CLOSE(libspectrum_wav_reader_close, reader, 0);
   REQUIRE(libspectrum_fs_install(&ram_backend, &r));
