@@ -91,10 +91,10 @@ endif
 ## The rules of thumb, when dealing with these values are:
 ## * Increase the current value whenever an interface has been added, removed or
 ##   changed.
-## * Always increase the revision value.
+## * Increase the revision value if current is unchanged; otherwise reset it to 0.
 ## * Increase the age value only if the changes made to the ABI are backward
 ##   compatible.
-libspectrum_la_LDFLAGS = -version-info 22:0:1 -no-undefined @WINDRES_LDFLAGS@ @WAV_BACKEND_LDFLAGS@
+libspectrum_la_LDFLAGS = -version-info 23:0:2 -no-undefined @WINDRES_LDFLAGS@ @WAV_BACKEND_LDFLAGS@
 
 libspectrum_la_LIBADD = @WAV_BACKEND_LIBADD@ @FILESYSTEM_LIBADD@ @GLIB_LIBS@ @ICONV_LIBS@ -lm
 
