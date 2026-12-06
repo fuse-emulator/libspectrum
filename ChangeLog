@@ -1,4 +1,4 @@
-2026-11-19  Fredrick Meunier  <fredm@spamcop.net>
+2026-12-06  Fredrick Meunier  <fredm@spamcop.net>
 
         * libspectrum 1.9.0 released.
 
@@ -11,6 +11,13 @@
         * Add a library-owned filesystem interface supporting native or
           custom file access for file loading, IDE/MMC backing files and
           WAV readers and writers (Fredrick Meunier).
+
+        * Various minor bug fixes/improvements:
+          * Fix pkg-config dependency metadata for static linking and add
+            an external-consumer regression test (Fredrick Meunier).
+          * Fix generated WAV fixture lookup in out-of-tree tests
+            (Fredrick Meunier).
+          * Use MSYS2 MINGW32 for Windows CI builds (Fredrick Meunier).
 
 2026-10-25  Fredrick Meunier  <fredm@spamcop.net>
 
