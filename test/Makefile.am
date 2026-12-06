@@ -110,6 +110,7 @@ test_filesystem_test_LDFLAGS = -static
 EXTRA_DIST += \
 	test/Makefile.am \
 	test/filesystem.sh \
+	test/static-link.sh \
 	test/complete-tzx.pl \
 	test/wav-fixtures.pl \
 	test/empty-drb.tzx \
