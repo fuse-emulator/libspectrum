@@ -245,11 +245,9 @@ if test "$bzip2" = yes; then
       LIBS="-lbz2 $LIBS"
       have_bzip2=yes
       AC_DEFINE([HAVE_LIBBZ2], [1], [Define if libbz2 is available.])
-      PKG_CHECK_EXISTS([bzip2], [
-        LIBSPECTRUM_REQUIRES_PRIVATE="$LIBSPECTRUM_REQUIRES_PRIVATE bzip2"
-      ], [
-        LIBSPECTRUM_PRIVATE_LIBS="$LIBSPECTRUM_PRIVATE_LIBS -lbz2"
-      ])
+      dnl bzip2 has no transitive dependencies. Keep it out of
+      dnl Requires.private so shared consumers do not need bzip2.pc.
+      LIBSPECTRUM_PRIVATE_LIBS="$LIBSPECTRUM_PRIVATE_LIBS -lbz2"
     ])
   ])
 fi
