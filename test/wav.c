@@ -242,7 +242,9 @@ wav_stdout_test( void )
       bytes[4] != 38 || bytes[40] != 1 || bytes[44] != 128 || bytes[45] )
     ok = 0;
   /* A read-only descriptor forces output failure without SIGPIPE. The
-     failure may surface at open, write, or the final stdout flush. */
+     failure may surface at open, write, or the final stdout flush.
+     On GNU/Hurd this *does* raise SIGPIPE, so disable the test */
+#ifndef __gnu_hurd__
   if( pipe( fds ) ) return 0;
   saved = dup( STDOUT_FILENO );
   if( saved < 0 ) { close( fds[0] ); close( fds[1] ); return 0; }
@@ -276,6 +278,7 @@ wav_stdout_test( void )
   if( dup2( saved, STDOUT_FILENO ) < 0 ) ok = 0;
   close( saved );
   clearerr( stdout );
+#endif /* !__gnu_hurd__ */
   /* /dev/full is available on Linux, but not required by other hosts. */
   if( access( "/dev/full", W_OK ) == 0 ) {
     libspectrum_error error = libspectrum_wav_writer_open( &writer,

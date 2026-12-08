@@ -23,7 +23,6 @@
 
 #include "config.h"
 
-#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -682,8 +681,11 @@ tzx_read_generalised_data( libspectrum_tape *tape,
 
   symbol_count2 = libspectrum_tape_generalised_data_symbol_table_symbols_in_table( table );
 
-  /* Pilot-only GDB blocks have no data alphabet: do not evaluate log(0). */
-  bits_per_symbol = symbol_count2 ? ceil( log( symbol_count2 ) / M_LN2 ) : 0;
+  /* Calculate ceil(log2(symbol_count2)) using integers.
+     Pilot-only GDB blocks have no data alphabet: do not evaluate log2(0). */
+  bits_per_symbol = 0;
+  while( symbol_count2 > ( 1ULL << bits_per_symbol ) )
+    bits_per_symbol++;
 
   libspectrum_tape_block_set_bits_per_data_symbol( block, bits_per_symbol );
 
