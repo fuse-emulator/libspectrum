@@ -350,6 +350,7 @@ test_description tests[] = {
   TEST_ENTRY( pzx_write_control_flow_native_data, "PZX native zero-pulse DATA supports control-flow flattening without inspection" ),
   TEST_ENTRY( pzx_write_groups, "PZX groups become browse points without changing waveform polarity" ),
   TEST_ENTRY( pzx_write_groups_invalid, "PZX malformed groups preserve output and playback" ),
+  TEST_ENTRY( generalised_symbol_bounds, "Generalised symbol integer widths and playback bounds" ),
   TEST_ENTRY( pzx_generalised_symbol_semantics, "Generalised symbols obey terminators and explicit boundary polarity" ),
   TEST_ENTRY( pzx_terminal_cancelled_edge, "PZX timed terminal events preserve cancelled transitions and rewind" ),
   TEST_ENTRY( pzx_write_generalised, "PZX generalised data preserves timed waveform runs" ),

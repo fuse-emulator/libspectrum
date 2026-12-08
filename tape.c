@@ -1332,6 +1332,11 @@ generalised_data_edge( libspectrum_tape_generalised_data_block *block,
   case LIBSPECTRUM_TAPE_STATE_PILOT:
     table = &( block->pilot_table );
     current_symbol = block->pilot_symbols[ state->run ];
+    if( current_symbol >= table->symbols_in_table ) {
+      libspectrum_print_error( LIBSPECTRUM_ERROR_CORRUPT,
+                               "%s: invalid pilot symbol index", __func__ );
+      return LIBSPECTRUM_ERROR_CORRUPT;
+    }
     symbol = &( table->symbols[ current_symbol ] );
 
     set_tstates_and_flags( symbol, state->edges_through_symbol, tstates,
@@ -1361,6 +1366,11 @@ generalised_data_edge( libspectrum_tape_generalised_data_block *block,
 
   case LIBSPECTRUM_TAPE_STATE_DATA1:
     table = &( block->data_table );
+    if( state->current_symbol >= table->symbols_in_table ) {
+      libspectrum_print_error( LIBSPECTRUM_ERROR_CORRUPT,
+                               "%s: invalid data symbol index", __func__ );
+      return LIBSPECTRUM_ERROR_CORRUPT;
+    }
     symbol = &( table->symbols[ state->current_symbol ] );
 
     set_tstates_and_flags( symbol, state->edges_through_symbol, tstates,

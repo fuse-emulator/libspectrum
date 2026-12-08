@@ -405,6 +405,7 @@ test_return_t pzx_write_control_flow_native_data( void );
 test_return_t pzx_write_control_flow_visit_limit( void );
 test_return_t pzx_write_groups( void );
 test_return_t pzx_write_groups_invalid( void );
+test_return_t generalised_symbol_bounds( void );
 test_return_t pzx_generalised_symbol_semantics( void );
 test_return_t pzx_terminal_cancelled_edge( void );
 test_return_t pzx_write_generalised( void );

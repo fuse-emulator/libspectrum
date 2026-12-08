@@ -98,6 +98,74 @@ group_block( const char *name )
   return b;
 }
 
+/* Exercise the TZX reader's integer bit width for every supported alphabet,
+   including singleton and non-power-of-two tables. */
+test_return_t
+generalised_symbol_bounds( void )
+{
+  libspectrum_tape *tape = libspectrum_tape_alloc();
+  libspectrum_byte input[1024];
+  size_t alphabet, bits, length, i, n;
+  libspectrum_tape_block *b;
+  libspectrum_tape_edge edge;
+  libspectrum_error error;
+  test_return_t result = TEST_FAIL;
+
+  for( alphabet = 1; alphabet <= 256; alphabet++ ) {
+    memset( input, 0, sizeof( input ) );
+    memcpy( input, "ZXTape!\x1a\x01\x14", 10 );
+    input[10] = 0x19;
+    input[23] = 4; /* Four data symbols; no pilot. */
+    input[27] = 1; /* One pulse per symbol. */
+    input[28] = alphabet == 256 ? 0 : alphabet;
+    for( i = 0; i < alphabet; i++ ) input[30 + 3 * i] = 100;
+    /* Independent integer reference: bit length of alphabet - 1. */
+    for( bits = 0, n = alphabet - 1; n; n >>= 1 ) bits++;
+    length = 29 + 3 * alphabet + ( 4 * bits + 7 ) / 8;
+    input[11] = ( length - 15 ) & 0xff;
+    input[12] = ( length - 15 ) >> 8;
+    libspectrum_tape_clear( tape );
+    if( libspectrum_tape_read( tape, input, length,
+                              LIBSPECTRUM_ID_TAPE_TZX, NULL ) ) goto done;
+    if( libspectrum_tape_nth_block( tape, 0 ) ) goto done;
+    b = libspectrum_tape_current_block( tape );
+    if( !b || b->types.generalised_data.bits_per_data_symbol != bits )
+      goto done;
+    /* All four encoded symbols are zero and must play successfully. */
+    for( i = 0; i < 4; i++ )
+      if( libspectrum_tape_get_next_edge( &edge, tape ) ||
+          edge.tstates != 100 ) goto done;
+  }
+
+  /* Invalid first and later symbols, in both pilot and packed data streams.
+     Pilot indices are bytes, so also test a power-of-two pilot alphabet. */
+  for( n = 0; n < 6; n++ ) {
+    int pilot = n < 4;
+    size_t invalid_at = n & 1;
+    libspectrum_tape_generalised_data_block *g;
+    libspectrum_tape_clear( tape );
+    b = generalised_block( n < 2 ? 2 : 3, pilot, 0 );
+    g = &b->types.generalised_data;
+    if( pilot ) g->pilot_symbols[invalid_at] = g->pilot_table.symbols_in_table;
+    else g->data[0] = invalid_at ? 0x30 : 0xc0;
+    libspectrum_tape_append_block( tape, b );
+    if( libspectrum_tape_nth_block( tape, 0 ) ) goto done;
+    for( i = 0; i < 32; i++ ) {
+      error = libspectrum_tape_get_next_edge( &edge, tape );
+      if( error ) break;
+      if( edge.flags & LIBSPECTRUM_TAPE_FLAGS_TAPE ) goto done;
+    }
+    if( i == 32 || error != LIBSPECTRUM_ERROR_CORRUPT ) goto done;
+  }
+  result = TEST_PASS;
+done:
+  if( result != TEST_PASS )
+    fprintf( stderr, "%s: generalised symbol width/bounds regression failed\n",
+             progname );
+  libspectrum_tape_free( tape );
+  return result;
+}
+
 test_return_t
 pzx_write_groups( void )
 {
