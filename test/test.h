@@ -1,6 +1,8 @@
 #ifndef TEST_TEST_H
 #define TEST_TEST_H
 
+#include <stdio.h>
+
 #include "libspectrum.h"
 
 #define TEST_TAPE_FLAGS_NO_EDGE (1 << 3)
@@ -69,6 +71,31 @@ typedef enum test_return_t {
   TEST_INCOMPLETE,
   TEST_SKIPPED,
 } test_return_t;
+
+/* Fail a test, reporting the expression which was not true. Expects the
+   enclosing function to declare a `test_return_t r' local variable and to
+   provide a `done' label to jump to. */
+#define CHECK( condition ) \
+  do { \
+    if( !( condition ) ) { \
+      fprintf( stderr, "%s: %s:%d: check failed: %s\n", \
+               progname, __func__, __LINE__, #condition ); \
+      r = TEST_FAIL; \
+      goto done; \
+    } \
+  } while( 0 )
+
+/* Run a helper which returns test_return_t: propagate non-pass results
+   (notably TEST_INCOMPLETE for environment problems) instead of collapsing
+   them into TEST_FAIL. Same `r'/`done' expectations as CHECK. */
+#define CHECK_TEST( call ) \
+  do { \
+    test_return_t check_test_result_ = ( call ); \
+    if( check_test_result_ != TEST_PASS ) { \
+      r = check_test_result_; \
+      goto done; \
+    } \
+  } while( 0 )
 
 test_return_t read_portable_wav_formats( void );
 test_return_t write_pcm_wav( void );
@@ -445,6 +472,23 @@ test_return_t utilities_zx_string_to_utf8_graphics_token( void );
 test_return_t utilities_zx_string_to_utf8_control_char( void );
 test_return_t utilities_zx_string_to_utf8_formatting_parameters( void );
 test_return_t utilities_zx_string_to_utf8_empty_source( void );
+
+/* ide.c (IDE hard disks) */
+test_return_t ide_alloc_reset_and_empty_channel( void );
+test_return_t ide_insert_rejects_invalid_hdf( void );
+test_return_t ide_insert_reset_and_eject( void );
+test_return_t ide_identify_device_fields( void );
+test_return_t ide_identify_without_lba_and_unknown_command( void );
+test_return_t ide_read_sector_chs_and_multiblock( void );
+test_return_t ide_read_sector_lba_and_bounds( void );
+test_return_t ide_read_sector_disk_errors( void );
+test_return_t ide_write_sector_cache_commit_and_eject( void );
+test_return_t ide_write_multiple_sectors_and_bounds( void );
+test_return_t ide_write_256_byte_sectors_and_offset( void );
+test_return_t ide_data_bus_read_variants( void );
+test_return_t ide_byteswap_and_data2_write_paths( void );
+test_return_t ide_initialize_device_parameters( void );
+test_return_t ide_register_access_and_head_selection( void );
 
 /* mmc.c (SPI MMC/SD) */
 test_return_t mmc_high_bit_command_arguments( void );

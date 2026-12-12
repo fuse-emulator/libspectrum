@@ -31,6 +31,7 @@ test_test_SOURCES = \
 	test/creator.c \
 	test/edges.c \
 	test/file.c \
+	test/ide.c \
 	test/main.c \
 	test/microdrive.c \
 	test/mmc.c \
