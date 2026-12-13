@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -37,12 +38,14 @@
 #define TEST_IDE_WRITE_SECTOR_NORETRY 0x31
 #define TEST_IDE_IDENTIFY_ATA 0xec
 #define TEST_IDE_IDENTIFY_ATAPI 0xa1
+#define TEST_IDE_EXECUTE_DEVICE_DIAGNOSTIC 0x90
 #define TEST_IDE_INITIALIZE_PARAMETERS 0x91
 #define TEST_IDE_UNKNOWN_COMMAND 0x55
 
 /* Status, error and head register bits */
 #define TEST_STATUS_ERR 0x01
 #define TEST_STATUS_DRQ 0x08
+#define TEST_STATUS_DSC 0x10
 #define TEST_STATUS_DRDY 0x40
 #define TEST_STATUS_BSY 0x80
 #define TEST_ERROR_ABRT 0x04
@@ -212,6 +215,41 @@ write_error:
   return TEST_INCOMPLETE;
 }
 
+/* Overwrite one word in an HDF image's identity block. */
+static test_return_t
+ide_image_set_identity_word( const char *filename, int index,
+                             libspectrum_word value )
+{
+  libspectrum_byte word[2];
+  long offset = (long)offsetof( libspectrum_hdf_header, drive_identity ) +
+                index * 2;
+  FILE *file = fopen( filename, "r+b" );
+
+  if( !file ) {
+    fprintf( stderr, "%s: unable to update %s: %s\n", progname, filename,
+             strerror( errno ) );
+    return TEST_INCOMPLETE;
+  }
+
+  word[0] = (libspectrum_byte)( value & 0xff );
+  word[1] = (libspectrum_byte)( ( value >> 8 ) & 0xff );
+
+  if( fseek( file, offset, SEEK_SET ) != 0 ||
+      fwrite( word, 1, sizeof( word ), file ) != sizeof( word ) ) {
+    fprintf( stderr, "%s: unable to write identity word to %s\n", progname,
+             filename );
+    fclose( file );
+    return TEST_INCOMPLETE;
+  }
+
+  if( fclose( file ) ) {
+    fprintf( stderr, "%s: unable to close %s\n", progname, filename );
+    return TEST_INCOMPLETE;
+  }
+
+  return TEST_PASS;
+}
+
 /* Remove a test image, passing `result' through unchanged. If the removal
    fails, a passing result is escalated to TEST_FAIL so the leftover file is
    noticed, while an already failing result is left alone so that its
@@ -372,9 +410,10 @@ ide_alloc_reset_and_empty_channel( void )
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
 
-  /* The command/status register reports zero when no drive is selected. */
+  /* The command/status register is implemented by the device itself, so
+     with no drive attached it floats to the bus pull-ups. */
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         0x00 );
+         0xff );
 
   /* DATA2 is an ordinary channel register, independent of the drives. */
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA2, 0x5a );
@@ -489,7 +528,7 @@ ide_insert_reset_and_eject( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x01 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, TEST_HEAD_DEV );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE ) ==
@@ -497,7 +536,7 @@ ide_insert_reset_and_eject( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x01 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   /* Ejecting the master leaves the slave as the only present drive. */
   CHECK( libspectrum_ide_eject( chn, LIBSPECTRUM_IDE_MASTER ) ==
@@ -509,13 +548,13 @@ ide_insert_reset_and_eject( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         0x00 );
+         0xff );
 
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, TEST_HEAD_DEV );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x01 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   /* With no drives left, every status register returns 0xff. */
   CHECK( libspectrum_ide_eject( chn, LIBSPECTRUM_IDE_SLAVE ) ==
@@ -529,13 +568,13 @@ ide_insert_reset_and_eject( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         0x00 );
+         0xff );
 
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, TEST_HEAD_DEV );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         0x00 );
+         0xff );
 
   CHECK( libspectrum_ide_dirty( chn, LIBSPECTRUM_IDE_MASTER ) == 0 );
   CHECK( libspectrum_ide_dirty( chn, LIBSPECTRUM_IDE_SLAVE ) == 0 );
@@ -564,7 +603,7 @@ ide_identify_device_fields( void )
 
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x00 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) ==
@@ -573,7 +612,7 @@ ide_identify_device_fields( void )
   ide_read_data_16( chn, identity );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   /* Geometry copied from the HDF header. */
   CHECK( ide_get_identity_word( identity, 1 ) == 3 );
@@ -593,11 +632,11 @@ ide_identify_device_fields( void )
   /* The ATAPI IDENTIFY command takes the same path. */
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATAPI );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   ide_read_data_16( chn, identity );
   CHECK( ide_get_identity_word( identity, 54 ) == 3 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   r = TEST_PASS;
 
@@ -623,7 +662,7 @@ ide_identify_without_lba_and_unknown_command( void )
 
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   ide_read_data_16( chn, identity );
 
   /* Without the LBA capability bit the total sector fields stay clear. */
@@ -633,7 +672,7 @@ ide_identify_without_lba_and_unknown_command( void )
   /* An unsupported command aborts and reports a device error. */
   ide_issue_command( chn, TEST_IDE_UNKNOWN_COMMAND );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          TEST_ERROR_ABRT );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
@@ -646,6 +685,161 @@ ide_identify_without_lba_and_unknown_command( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) ==
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
+
+  r = TEST_PASS;
+
+done:
+  if( chn ) libspectrum_ide_free( chn );
+  r = ide_image_remove( filename, r );
+  return r;
+}
+
+test_return_t
+ide_identify_forces_configuration_word_bits( void )
+{
+  const char *filename = "test-ide-identify-word0.hdf";
+  libspectrum_ide_channel *chn = NULL;
+  libspectrum_byte identity[TEST_SECTOR_LENGTH];
+  test_return_t r = TEST_FAIL;
+
+  CHECK_TEST( ide_image_create( filename, 2, 1, 4, 0, TEST_HDF_DATA_OFFSET,
+                                0, 1 ) );
+
+  chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
+  CHECK( chn != NULL );
+
+  /* A zeroed HDF word 0 must come back with bit 14 set and bit 15 clear. */
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x4000 );
+
+  libspectrum_ide_free( chn ); chn = NULL;
+
+  /* The other configuration bits must be preserved: input 0x8123 has bit 15
+     set and bit 14 clear, so the returned word must be 0x4123. */
+  CHECK_TEST( ide_image_set_identity_word( filename, 0, 0x8123 ) );
+
+  chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
+  CHECK( chn != NULL );
+
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x4123 );
+
+  r = TEST_PASS;
+
+done:
+  if( chn ) libspectrum_ide_free( chn );
+  r = ide_image_remove( filename, r );
+  return r;
+}
+
+test_return_t
+ide_execute_device_diagnostic( void )
+{
+  const char *filename = "test-ide-diagnostic.hdf";
+  libspectrum_ide_channel *chn = NULL;
+  test_return_t r = TEST_FAIL;
+
+  CHECK_TEST( ide_image_create( filename, 2, 2, 4, 0, TEST_HDF_DATA_OFFSET,
+                                0, 1 ) );
+
+  chn = libspectrum_ide_alloc( LIBSPECTRUM_IDE_DATA16 );
+  CHECK( chn != NULL );
+
+  /* A diagnostic with only the master present resets its signature, reports
+     no error and leaves the device ready. */
+  CHECK( libspectrum_ide_insert( chn, LIBSPECTRUM_IDE_MASTER, filename ) ==
+         LIBSPECTRUM_ERROR_NONE );
+  CHECK( libspectrum_ide_reset( chn ) == LIBSPECTRUM_ERROR_NONE );
+
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT, 0x5a );
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR, 0x3c );
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_CYLINDER_LOW, 0x12 );
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_CYLINDER_HIGH, 0x34 );
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, 0x0e );
+  ide_issue_command( chn, TEST_IDE_EXECUTE_DEVICE_DIAGNOSTIC );
+
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         0x01 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) ==
+         0x01 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR ) == 0x01 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_CYLINDER_LOW ) ==
+         0x00 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_CYLINDER_HIGH ) ==
+         0x00 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE ) ==
+         0x00 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
+
+  /* Both drives are diagnosed, and device 0 is selected on completion even
+     if the command was issued while device 1 was selected. */
+  CHECK( libspectrum_ide_insert( chn, LIBSPECTRUM_IDE_SLAVE, filename ) ==
+         LIBSPECTRUM_ERROR_NONE );
+  CHECK( libspectrum_ide_reset( chn ) == LIBSPECTRUM_ERROR_NONE );
+
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE,
+                      TEST_HEAD_DEV | 0x0e );
+  ide_issue_command( chn, TEST_IDE_EXECUTE_DEVICE_DIAGNOSTIC );
+
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         0x01 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE ) ==
+         0x00 );
+
+  /* An unsupported command now affects the selected drive, proving that the
+     diagnostic selected the master. */
+  ide_issue_command( chn, TEST_IDE_UNKNOWN_COMMAND );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         TEST_ERROR_ABRT );
+
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, TEST_HEAD_DEV );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         0x01 );
+
+  /* With only the slave present, device 0 is absent and the diagnostic is
+     ignored completely: no signature is re-established and the slave stays
+     selected with the registers as last written. */
+  CHECK( libspectrum_ide_eject( chn, LIBSPECTRUM_IDE_MASTER ) ==
+         LIBSPECTRUM_ERROR_NONE );
+  CHECK( libspectrum_ide_reset( chn ) == LIBSPECTRUM_ERROR_NONE );
+
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT, 0x5a );
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, TEST_HEAD_DEV );
+  ide_issue_command( chn, TEST_IDE_EXECUTE_DEVICE_DIAGNOSTIC );
+
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         0x01 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) ==
+         0x5a );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE ) ==
+         TEST_HEAD_DEV );
+
+  /* The slave is still selected, so an unsupported command aborts on the
+     slave. */
+  ide_issue_command( chn, TEST_IDE_UNKNOWN_COMMAND );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         TEST_ERROR_ABRT );
+
+  /* Selecting the empty master position floats its device registers. */
+  ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, 0x00 );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
+         0xff );
+  CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
+         0xff );
 
   r = TEST_PASS;
 
@@ -675,24 +869,24 @@ ide_read_sector_chs_and_multiblock( void )
   ide_issue_command( chn, TEST_IDE_READ_SECTOR_RETRY );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x00 );
 
   ide_read_data_16( chn, data );
   CHECK( ide_sector_matches_pattern( data, 13 ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
 
   ide_read_data_16( chn, data );
   CHECK( ide_sector_matches_pattern( data, 14 ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
 
   ide_read_data_16( chn, data );
   CHECK( ide_sector_matches_pattern( data, 15 ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) ==
          0x00 );
 
@@ -703,7 +897,7 @@ ide_read_sector_chs_and_multiblock( void )
   ide_read_data_16( chn, data );
   CHECK( ide_sector_matches_pattern( data, 0 ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
 
   r = TEST_PASS;
@@ -734,7 +928,7 @@ ide_read_sector_lba_and_bounds( void )
   ide_issue_command( chn, TEST_IDE_READ_SECTOR_RETRY );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR ) == 6 );
 
   ide_read_data_16( chn, data );
@@ -742,7 +936,7 @@ ide_read_sector_lba_and_bounds( void )
   ide_read_data_16( chn, data );
   CHECK( ide_sector_matches_pattern( data, 6 ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   /* The final valid LBA sector. */
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT, 1 );
@@ -756,7 +950,7 @@ ide_read_sector_lba_and_bounds( void )
   ide_set_chs( chn, 2, 0, 1 );
   ide_issue_command( chn, TEST_IDE_READ_SECTOR_RETRY );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          ( TEST_ERROR_ABRT | TEST_ERROR_IDNF ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
@@ -766,7 +960,7 @@ ide_read_sector_lba_and_bounds( void )
   ide_set_lba( chn, 16 );
   ide_issue_command( chn, TEST_IDE_READ_SECTOR_RETRY );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          ( TEST_ERROR_ABRT | TEST_ERROR_IDNF ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
@@ -798,7 +992,7 @@ ide_read_sector_disk_errors( void )
   ide_issue_command( chn, TEST_IDE_READ_SECTOR_RETRY );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          ( TEST_ERROR_ABRT | TEST_ERROR_UNC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
@@ -839,11 +1033,11 @@ ide_write_sector_cache_commit_and_eject( void )
   ide_set_chs( chn, 0, 0, 4 );
   ide_issue_command( chn, TEST_IDE_WRITE_SECTOR_RETRY );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
 
   ide_write_data_16( chn, written );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( libspectrum_ide_dirty( chn, LIBSPECTRUM_IDE_MASTER ) != 0 );
 
   /* Before committing, the sector is served from the write cache. */
@@ -924,10 +1118,10 @@ ide_write_multiple_sectors_and_bounds( void )
 
   ide_write_data_16( chn, written[0] );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_DRQ ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_DRQ ) );
   ide_write_data_16( chn, written[1] );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   CHECK( libspectrum_ide_dirty( chn, LIBSPECTRUM_IDE_MASTER ) != 0 );
   CHECK( libspectrum_ide_commit( chn, LIBSPECTRUM_IDE_MASTER ) ==
@@ -956,7 +1150,7 @@ ide_write_multiple_sectors_and_bounds( void )
   ide_issue_command( chn, TEST_IDE_WRITE_SECTOR_RETRY );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          ( TEST_ERROR_ABRT | TEST_ERROR_IDNF ) );
 
@@ -1079,7 +1273,7 @@ ide_data_bus_read_variants( void )
            ide_sector_pattern( 1, 2 * i ) );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA ) == 0xff );
 
   libspectrum_ide_free( chn ); chn = NULL;
@@ -1097,7 +1291,7 @@ ide_data_bus_read_variants( void )
            ide_sector_pattern( 1, i ^ 1 ) );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   libspectrum_ide_free( chn ); chn = NULL;
 
@@ -1117,7 +1311,7 @@ ide_data_bus_read_variants( void )
   }
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA2 ) ==
          ide_sector_pattern( 1, 511 ) );
 
@@ -1160,7 +1354,7 @@ ide_byteswap_and_data2_write_paths( void )
                         written[0][i ^ 1] );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( libspectrum_ide_commit( chn, LIBSPECTRUM_IDE_MASTER ) ==
          LIBSPECTRUM_ERROR_NONE );
   libspectrum_ide_free( chn ); chn = NULL;
@@ -1181,7 +1375,7 @@ ide_byteswap_and_data2_write_paths( void )
   }
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA2 ) ==
          written[1][511] );
   CHECK( libspectrum_ide_commit( chn, LIBSPECTRUM_IDE_MASTER ) ==
@@ -1232,7 +1426,7 @@ ide_initialize_device_parameters( void )
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, 0 );
   ide_issue_command( chn, TEST_IDE_INITIALIZE_PARAMETERS );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         ( TEST_STATUS_DRDY | TEST_STATUS_ERR ) );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC | TEST_STATUS_ERR ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          TEST_ERROR_ABRT );
 
@@ -1243,7 +1437,7 @@ ide_initialize_device_parameters( void )
   ide_issue_command( chn, TEST_IDE_INITIALIZE_PARAMETERS );
 
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x00 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT ) == 5 );
@@ -1270,7 +1464,7 @@ ide_initialize_device_parameters( void )
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, 0 );
   ide_issue_command( chn, TEST_IDE_INITIALIZE_PARAMETERS );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   ide_read_data_16( chn, data );
@@ -1328,7 +1522,7 @@ ide_register_access_and_head_selection( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0xff );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         0x00 );
+         0xff );
 
   /* Selecting the master again brings its status back into view. */
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE, 0x0e );
@@ -1337,7 +1531,7 @@ ide_register_access_and_head_selection( void )
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE ) ==
          0x01 );
   CHECK( ide_read_register( chn, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS ) ==
-         TEST_STATUS_DRDY );
+         ( TEST_STATUS_DRDY | TEST_STATUS_DSC ) );
 
   /* Data written outside a PIO output phase is ignored. */
   ide_write_register( chn, LIBSPECTRUM_IDE_REGISTER_DATA, 0xaa );
