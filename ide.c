@@ -37,9 +37,10 @@ typedef enum libspectrum_ide_command {
   LIBSPECTRUM_IDE_COMMAND_READ_SECTOR_NORETRY = 0x21,
   LIBSPECTRUM_IDE_COMMAND_WRITE_SECTOR_RETRY = 0x30,
   LIBSPECTRUM_IDE_COMMAND_WRITE_SECTOR_NORETRY = 0x31,
+  LIBSPECTRUM_IDE_COMMAND_EXECUTE_DEVICE_DIAGNOSTIC = 0x90,
+  LIBSPECTRUM_IDE_COMMAND_INITIALIZE_DEVICE_PARAMETERS = 0x91,
   LIBSPECTRUM_IDE_COMMAND_IDENTIFY_DRIVE_ATA = 0xec,
   LIBSPECTRUM_IDE_COMMAND_IDENTIFY_DRIVE_ATAPI = 0xa1,
-  LIBSPECTRUM_IDE_COMMAND_INITIALIZE_DEVICE_PARAMETERS = 0x91,
 
 } libspectrum_ide_command;
 
@@ -54,6 +55,7 @@ typedef enum libspectrum_ide_phase {
 typedef enum libspectrum_ide_statusreg {
 
   LIBSPECTRUM_IDE_STATUS_ERR = 0x01,
+  LIBSPECTRUM_IDE_STATUS_DSC = 0x10,
   LIBSPECTRUM_IDE_STATUS_DRQ = 0x08,
   LIBSPECTRUM_IDE_STATUS_DRDY = 0x40,
   LIBSPECTRUM_IDE_STATUS_BSY = 0x80,
@@ -153,6 +155,7 @@ static void identifydevice( libspectrum_ide_channel *chn );
 static void readsector( libspectrum_ide_channel *chn );
 static void writesector( libspectrum_ide_channel *chn );
 static void init_device_params( libspectrum_ide_channel *chn );
+static void executedevicediagnostic( libspectrum_ide_channel *chn );
 static void execute_command( libspectrum_ide_channel *chn,
   libspectrum_byte data );
 
@@ -347,6 +350,17 @@ libspectrum_ide_eject( libspectrum_ide_channel *chn,
                                            chn->cache[ unit ] );
 }
 
+/* ATA reset signature for non-PACKET-supporting drives */
+static void
+libspectrum_ide_ata_reset_signature( libspectrum_ide_channel *chn )
+{
+  chn->sector_count = 0x01;
+  chn->sector = 0x01;
+  chn->cylinder_low = 0x00;
+  chn->cylinder_high = 0x00;
+  chn->head = 0x00;
+}
+
 /* Reset an IDE channel */
 libspectrum_error
 libspectrum_ide_reset( libspectrum_ide_channel *chn )
@@ -358,12 +372,7 @@ libspectrum_ide_reset( libspectrum_ide_channel *chn )
   if( chn->drive[LIBSPECTRUM_IDE_MASTER].disk ||
       chn->drive[LIBSPECTRUM_IDE_SLAVE].disk     ) {
 
-    /* ATA reset signature for non-PACKET-supporting drives */
-    chn->sector_count = 0x01;
-    chn->sector = 0x01;
-    chn->cylinder_low = 0x00;
-    chn->cylinder_high = 0x00;
-    chn->head = 0x00;
+    libspectrum_ide_ata_reset_signature( chn );
 
     /* Diagnostics passed */
     if (chn->drive[LIBSPECTRUM_IDE_MASTER].disk)
@@ -377,14 +386,17 @@ libspectrum_ide_reset( libspectrum_ide_channel *chn )
       chn->drive[LIBSPECTRUM_IDE_SLAVE].error = 0xff;
     
     
-    /* Device ready, no PACKET support */
+    /* Device ready (DRDY + seek complete, as reported by real drives when
+       idle), no PACKET support */
     if (chn->drive[LIBSPECTRUM_IDE_MASTER].disk)
-      chn->drive[LIBSPECTRUM_IDE_MASTER].status = 0x40;
+      chn->drive[LIBSPECTRUM_IDE_MASTER].status =
+        LIBSPECTRUM_IDE_STATUS_DRDY | LIBSPECTRUM_IDE_STATUS_DSC;
     else
       chn->drive[LIBSPECTRUM_IDE_MASTER].status = 0xff;
-    
+
     if (chn->drive[LIBSPECTRUM_IDE_SLAVE].disk)
-      chn->drive[LIBSPECTRUM_IDE_SLAVE].status = 0x40;
+      chn->drive[LIBSPECTRUM_IDE_SLAVE].status =
+        LIBSPECTRUM_IDE_STATUS_DRDY | LIBSPECTRUM_IDE_STATUS_DSC;
     else
       chn->drive[LIBSPECTRUM_IDE_SLAVE].status = 0xff;
 
@@ -573,20 +585,27 @@ libspectrum_ide_read( libspectrum_ide_channel *chn,
 {
   libspectrum_ide_drive *drv = &chn->drive[ chn->selected ];
 
+  /* Registers implemented by the selected device (error and status) float
+     to the bus pull-ups when that position is empty. The remaining
+     registers are latched by the host interface itself, so they keep
+     returning the value last written or reset, independently of drive
+     presence. */
+
     switch( reg ) {
 
     case LIBSPECTRUM_IDE_REGISTER_DATA:           return read_data( chn );
     case LIBSPECTRUM_IDE_REGISTER_DATA2:          return chn->data2;
-    case LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE:  return drv->error;
+    case LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE:
+      if( !drv->disk ) return 0xff;
+      return drv->error;
     case LIBSPECTRUM_IDE_REGISTER_SECTOR_COUNT:   return chn->sector_count;
     case LIBSPECTRUM_IDE_REGISTER_SECTOR:         return chn->sector;
     case LIBSPECTRUM_IDE_REGISTER_CYLINDER_LOW:   return chn->cylinder_low;
     case LIBSPECTRUM_IDE_REGISTER_CYLINDER_HIGH:  return chn->cylinder_high;
     case LIBSPECTRUM_IDE_REGISTER_HEAD_DRIVE:     return chn->head;
     case LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS:
-      if (!drv->disk) return 0x00;
-      else return drv->status;
-      break;
+      if( !drv->disk ) return 0xff;
+      return drv->status;
 
     }
   
@@ -742,6 +761,15 @@ identifydevice( libspectrum_ide_channel *chn )
   /* Clear sector buffer and copy in HDF identity information */
   memset( &chn->buffer[0], 0, 512 );
   memcpy( &chn->buffer[0], &drv->hdf.drive_identity[0], 0x6a );
+
+  /* Word 0 (general configuration): per ATA-2 to ATA-6, bit 15 shall be
+     clear for a non-packet ATA device and bit 14 shall be set to one, so
+     a real drive never reports 0x0000 here. Several drivers use a zero
+     word 0 as a garbage-identify sanity check and reject the device, and
+     some HDF images carry a zeroed word 0; restore the spec-mandated bits
+     rather than replaying that content verbatim. */
+  chn->buffer[ 1 ] &= 0x7f;
+  chn->buffer[ 1 ] |= 0x40;
     
   /* Fill in fields that lie beyond the end of the HDF header */
   /* Field validity */
@@ -852,7 +880,43 @@ init_device_params( libspectrum_ide_channel *chn )
   drv->error = LIBSPECTRUM_IDE_ERROR_OK;
   drv->status &= ~( LIBSPECTRUM_IDE_STATUS_ERR | LIBSPECTRUM_IDE_STATUS_BSY |
                     LIBSPECTRUM_IDE_STATUS_DRQ );
-  drv->status |= LIBSPECTRUM_IDE_STATUS_DRDY;
+  drv->status |= LIBSPECTRUM_IDE_STATUS_DRDY | LIBSPECTRUM_IDE_STATUS_DSC;
+}
+
+/* Execute the EXECUTE DEVICE DIAGNOSTIC command */
+static void
+executedevicediagnostic( libspectrum_ide_channel *chn )
+{
+  /* Both attached devices run their self-diagnostics; device 0 is selected
+     again on completion of the command and reports the combined result in
+     its error register (ATA-2 to ATA-5 8.x EXECUTE DEVICE DIAGNOSTIC). Any
+     disk attached to this emulation is by definition healthy, so each
+     present device reports the "no error" code 0x01 in its own error
+     register and device 0 leaves the "device 1 failed" bit (0x02) clear;
+     that code only applies to a present but failing device 1, not to an
+     absent one. */
+
+  int unit;
+
+  for( unit = LIBSPECTRUM_IDE_MASTER; unit <= LIBSPECTRUM_IDE_SLAVE; unit++ ) {
+    if( chn->drive[ unit ].disk ) {
+      chn->drive[ unit ].error = 0x01;
+      chn->drive[ unit ].status = LIBSPECTRUM_IDE_STATUS_DRDY |
+                                  LIBSPECTRUM_IDE_STATUS_DSC;
+    }
+  }
+
+  /* Device 0 is selected again on completion of the command; it is
+     guaranteed to be present because device 0 executes the command. */
+  chn->selected = LIBSPECTRUM_IDE_MASTER;
+
+  /* On completion of the diagnostics the executing device re-establishes
+     the default ATA (non-PACKET) signature, exactly as after a power-on or
+     software reset: Sector Count and Sector Number 0x01, Cylinder 0x0000,
+     Device 0x00 */
+  libspectrum_ide_ata_reset_signature( chn );
+
+  chn->phase = LIBSPECTRUM_IDE_PHASE_READY;
 }
 
 /* Execute a command */
@@ -861,13 +925,25 @@ execute_command( libspectrum_ide_channel *chn, libspectrum_byte data )
 {
   libspectrum_ide_drive *drv = &chn->drive[ chn->selected ];
 
+  /* EXECUTE DEVICE DIAGNOSTIC is always executed by device 0, regardless
+     of which device the DEV bit selects (ATA-2 to ATA-5 8.x). It is
+     executed only when device 0 is present. Every other command is
+     executed by the selected device and is ignored when that device is
+     not present. */
+  if( data == LIBSPECTRUM_IDE_COMMAND_EXECUTE_DEVICE_DIAGNOSTIC ) {
+    if( chn->drive[ LIBSPECTRUM_IDE_MASTER ].disk ) {
+      executedevicediagnostic( chn );
+    }
+    return;
+  }
+
   if( !drv->disk ) return;
   chn->phase = LIBSPECTRUM_IDE_PHASE_READY;
 
   /* Clear error conditions */
   drv->error = LIBSPECTRUM_IDE_ERROR_OK;
   drv->status &= ~(LIBSPECTRUM_IDE_STATUS_ERR | LIBSPECTRUM_IDE_STATUS_BSY);
-  drv->status |= LIBSPECTRUM_IDE_STATUS_DRDY;
+  drv->status |= LIBSPECTRUM_IDE_STATUS_DRDY | LIBSPECTRUM_IDE_STATUS_DSC;
 
   /* Perform command */
   switch( data ) {
