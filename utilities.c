@@ -138,6 +138,15 @@ libspectrum_zx_string_to_utf8( char *buffer, size_t length,
   for( i = 0; i < end; i++ ) {
     b = src[ i ];
 
+    /* Formatting controls have one parameter (INK through OVER), or two
+       (AT and TAB). Consume parameters even when they resemble text. */
+    if( b >= 16 && b <= 23 ) {
+      size_t parameters = b <= 17 ? 2 : 1;
+      size_t available = src_length - i - 1;
+      i += parameters < available ? parameters : available;
+      continue;
+    }
+
     switch( b ) {
     case '\\':
       text = "\\\\";

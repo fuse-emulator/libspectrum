@@ -304,13 +304,32 @@ utilities_zx_string_to_utf8_graphics_token( void )
   return TEST_PASS;
 }
 
-/* Control characters (bytes 0-31, excluding handled specials) render as "?" */
+/* Unknown controls render as "?"; formatting controls are consumed. */
 test_return_t
 utilities_zx_string_to_utf8_control_char( void )
 {
-  /* 0x01 is a control character, not specially handled */
+  /* Include printable parameters, a space parameter, and truncated controls. */
   static const libspectrum_byte src[] = { 0x01 };
-  char result[ sizeof( src ) * 9 + 1 ];
+  static const libspectrum_byte formatted[] = {
+    0x12, 0x02, 's', 'n', 'a', 'p', 's', 'h', 'o', 't',
+    0x10, 'A', 'B', 0x11, 'C', 'D', 0x12, 'E', 0x13, 'F',
+    0x14, 'G', 0x15, 'H', 0x16, 'I', 0x17, 'J', '!'
+  };
+  static const libspectrum_byte space_parameter[] = { 'A', 0x12, ' ' };
+  static const libspectrum_byte truncated_one[] = { 'A', 0x12 };
+  static const libspectrum_byte truncated_two[] = { 'A', 0x10 };
+  static const libspectrum_byte truncated_parameter[] = { 'A', 0x11, 'B' };
+  const libspectrum_byte *inputs[] = {
+    formatted, space_parameter, truncated_one, truncated_two,
+    truncated_parameter
+  };
+  const size_t lengths[] = {
+    sizeof( formatted ), sizeof( space_parameter ), sizeof( truncated_one ),
+    sizeof( truncated_two ), sizeof( truncated_parameter )
+  };
+  const char *expected[] = { "snapshot!", "A", "A", "A", "A" };
+  size_t i;
+  char result[ sizeof( formatted ) * 9 + 1 ];
 
   if( libspectrum_zx_string_to_utf8( result, sizeof( result ), src,
                                      sizeof( src ) ) ) {
@@ -325,7 +344,52 @@ utilities_zx_string_to_utf8_control_char( void )
     return TEST_FAIL;
   }
 
+  for( i = 0; i < sizeof( inputs ) / sizeof( inputs[0] ); i++ ) {
+    if( libspectrum_zx_string_to_utf8( result, sizeof( result ), inputs[i],
+                                      lengths[i] ) ||
+        strcmp( result, expected[i] ) ) {
+      fprintf( stderr, "%s: formatting control case %lu failed\n",
+               progname, (unsigned long)i );
+      return TEST_FAIL;
+    }
+  }
+
   return TEST_PASS;
+}
+
+/* AT and TAB take two parameters; INK through OVER take one. */
+test_return_t
+utilities_zx_string_to_utf8_formatting_parameters( void )
+{
+  static const libspectrum_byte at[] = { 0x10, 'A', 'B', 'C' };
+  static const libspectrum_byte tab[] = { 0x11, 'D', 'E', 'F' };
+  static const libspectrum_byte ink[] = { 0x12, 'G', 'H' };
+  static const libspectrum_byte over[] = { 0x17, 'I', 'J' };
+  const libspectrum_byte *inputs[] = { at, tab, ink, over };
+  const size_t lengths[] = { sizeof( at ), sizeof( tab ), sizeof( ink ),
+                             sizeof( over ) };
+  const char *expected[] = { "C", "F", "H", "J" };
+  const char *names[] = { "AT", "TAB", "INK", "OVER" };
+  size_t i;
+  int failed = 0;
+  char result[32];
+
+  for( i = 0; i < sizeof( inputs ) / sizeof( inputs[0] ); i++ ) {
+    if( libspectrum_zx_string_to_utf8( result, sizeof( result ), inputs[i],
+                                      lengths[i] ) ) {
+      fprintf( stderr, "%s: %s: conversion failed\n", progname, names[i] );
+      failed = 1;
+      continue;
+    }
+
+    if( strcmp( result, expected[i] ) ) {
+      fprintf( stderr, "%s: %s: expected \"%s\", got \"%s\"\n",
+               progname, names[i], expected[i], result );
+      failed = 1;
+    }
+  }
+
+  return failed ? TEST_FAIL : TEST_PASS;
 }
 
 /* Empty source string produces empty output */

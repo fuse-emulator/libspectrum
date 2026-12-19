@@ -438,6 +438,7 @@ test_return_t utilities_zx_string_to_utf8_spectrum_token( void );
 test_return_t utilities_zx_string_to_utf8_buffer_too_short_is_invalid( void );
 test_return_t utilities_zx_string_to_utf8_graphics_token( void );
 test_return_t utilities_zx_string_to_utf8_control_char( void );
+test_return_t utilities_zx_string_to_utf8_formatting_parameters( void );
 test_return_t utilities_zx_string_to_utf8_empty_source( void );
 
 /* mmc.c (SPI MMC/SD) */

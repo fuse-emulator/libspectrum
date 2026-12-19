@@ -385,6 +385,7 @@ test_description tests[] = {
   TEST_ENTRY( utilities_zx_string_to_utf8_buffer_too_short_is_invalid, "libspectrum_zx_string_to_utf8: short buffer is invalid" ),
   TEST_ENTRY( utilities_zx_string_to_utf8_graphics_token, "libspectrum_zx_string_to_utf8: graphics tokens render as Unicode block elements" ),
   TEST_ENTRY( utilities_zx_string_to_utf8_control_char, "libspectrum_zx_string_to_utf8: control character 0x01 renders as ?" ),
+  TEST_ENTRY( utilities_zx_string_to_utf8_formatting_parameters, "libspectrum_zx_string_to_utf8: AT and TAB consume two parameters, INK through OVER consume one" ),
   TEST_ENTRY( utilities_zx_string_to_utf8_empty_source, "libspectrum_zx_string_to_utf8: empty source produces empty output" ),
   TEST_ENTRY( mmc_high_bit_command_arguments, "MMC commands reject high-bit sector arguments" ),
   TEST_ENTRY( mmc_read_single_block_no_auto_refill, "MMC single block read returns exactly one packet" ),
