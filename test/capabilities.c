@@ -167,7 +167,7 @@ machine_capabilities_pent512_has_ay_128_trdos_and_pent512_memory( void )
     LIBSPECTRUM_MACHINE_CAPABILITY_PENT512_MEMORY );
 }
 
-/* Pentagon 1024K adds Pentagon 1024-style memory paging. */
+/* Pentagon 1024K adds Pentagon 1024-style memory paging and ZX-BUS. */
 test_return_t
 machine_capabilities_pent1024_has_ay_128_trdos_pent512_and_pent1024_memory( void )
 {
@@ -177,10 +177,12 @@ machine_capabilities_pent1024_has_ay_128_trdos_pent512_and_pent1024_memory( void
     LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY      |
     LIBSPECTRUM_MACHINE_CAPABILITY_TRDOS_DISK      |
     LIBSPECTRUM_MACHINE_CAPABILITY_PENT512_MEMORY  |
-    LIBSPECTRUM_MACHINE_CAPABILITY_PENT1024_MEMORY );
+    LIBSPECTRUM_MACHINE_CAPABILITY_PENT1024_MEMORY |
+    LIBSPECTRUM_MACHINE_CAPABILITY_ZXBUS );
 }
 
-/* Scorpion has AY, 128-style memory, TRDOS disk, Scorpion memory, and even M1. */
+/* Scorpion has AY, 128-style memory, TRDOS disk, Scorpion memory, even M1,
+   and ZX-BUS. */
 test_return_t
 machine_capabilities_scorp_has_ay_128_trdos_scorp_memory_and_even_m1( void )
 {
@@ -190,7 +192,8 @@ machine_capabilities_scorp_has_ay_128_trdos_scorp_memory_and_even_m1( void )
     LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY   |
     LIBSPECTRUM_MACHINE_CAPABILITY_TRDOS_DISK   |
     LIBSPECTRUM_MACHINE_CAPABILITY_SCORP_MEMORY |
-    LIBSPECTRUM_MACHINE_CAPABILITY_EVEN_M1 );
+    LIBSPECTRUM_MACHINE_CAPABILITY_EVEN_M1      |
+    LIBSPECTRUM_MACHINE_CAPABILITY_ZXBUS );
 }
 
 /* Spectrum SE has AY, 128-style memory, Timex video, Kempston joystick,

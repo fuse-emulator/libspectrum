@@ -261,6 +261,9 @@ const int LIBSPECTRUM_MACHINE_CAPABILITY_PENT1024_MEMORY = 1 << 15;
 					/* Pentagon 1024-style memory paging */
 const int LIBSPECTRUM_MACHINE_CAPABILITY_BEEPER = 1 << 16;
                                                              /* Beeper sound */
+const int LIBSPECTRUM_MACHINE_CAPABILITY_ZXBUS = 1 << 17;
+                /* ZX-BUS/Nemo bus slots: first card to claim a port suppresses
+                   all further port responses, including motherboard devices */
 
 /* Given a machine type, what features does it have? */
 int
@@ -342,14 +345,16 @@ libspectrum_machine_capabilities( libspectrum_machine type )
            LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY     |
            LIBSPECTRUM_MACHINE_CAPABILITY_TRDOS_DISK     |
            LIBSPECTRUM_MACHINE_CAPABILITY_PENT512_MEMORY |
-           LIBSPECTRUM_MACHINE_CAPABILITY_PENT1024_MEMORY;
+           LIBSPECTRUM_MACHINE_CAPABILITY_PENT1024_MEMORY |
+           LIBSPECTRUM_MACHINE_CAPABILITY_ZXBUS;
 
   case LIBSPECTRUM_MACHINE_SCORP:
     return LIBSPECTRUM_MACHINE_CAPABILITY_AY             |
            LIBSPECTRUM_MACHINE_CAPABILITY_128_MEMORY     |
            LIBSPECTRUM_MACHINE_CAPABILITY_TRDOS_DISK     |
            LIBSPECTRUM_MACHINE_CAPABILITY_SCORP_MEMORY   |
-           LIBSPECTRUM_MACHINE_CAPABILITY_EVEN_M1;
+           LIBSPECTRUM_MACHINE_CAPABILITY_EVEN_M1        |
+           LIBSPECTRUM_MACHINE_CAPABILITY_ZXBUS;
 
   case LIBSPECTRUM_MACHINE_SE:
     return LIBSPECTRUM_MACHINE_CAPABILITY_AY                |
