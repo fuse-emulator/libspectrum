@@ -183,6 +183,9 @@ int kempston_mouse_active
 /* Simple 8-bit IDE status */
 int simpleide_active
 
+/* NemoIDE status */
+int nemoide_active
+
 /* DivIDE status */
 int divide_active
 int divide_eprom_writeprotect

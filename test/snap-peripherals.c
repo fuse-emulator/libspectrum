@@ -910,6 +910,150 @@ done:
 }
 
 test_return_t
+snap_nemoide_active_getter_setter( void )
+{
+  /* libspectrum_snap: nemoide_active getter/setter */
+  libspectrum_snap *snap = libspectrum_snap_alloc();
+  test_return_t r = TEST_FAIL;
+
+  if( !snap ) {
+    fprintf( stderr, "%s: snap_nemoide_active_getter_setter: snap_alloc returned NULL\n", progname );
+    return TEST_INCOMPLETE;
+  }
+
+  if( libspectrum_snap_nemoide_active( snap ) != 0 ) {
+    fprintf( stderr, "%s: snap_nemoide_active_getter_setter: default nemoide_active should be 0, got %d\n",
+             progname, libspectrum_snap_nemoide_active( snap ) );
+    goto done;
+  }
+
+  libspectrum_snap_set_nemoide_active( snap, 1 );
+  if( libspectrum_snap_nemoide_active( snap ) != 1 ) {
+    fprintf( stderr, "%s: snap_nemoide_active_getter_setter: expected nemoide_active=1, got %d\n",
+             progname, libspectrum_snap_nemoide_active( snap ) );
+    goto done;
+  }
+
+  libspectrum_snap_set_nemoide_active( snap, 0 );
+  if( libspectrum_snap_nemoide_active( snap ) != 0 ) {
+    fprintf( stderr, "%s: snap_nemoide_active_getter_setter: expected nemoide_active=0, got %d\n",
+             progname, libspectrum_snap_nemoide_active( snap ) );
+    goto done;
+  }
+
+  r = TEST_PASS;
+
+done:
+  libspectrum_snap_free( snap );
+  return r;
+}
+
+/* Check whether writing a snapshot in the given format reports
+   LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS for an active (or, with
+   active == 0, inactive) NemoIDE interface. */
+static test_return_t
+nemoide_write_info_loss_check( const char *format_name, int format,
+                               int active )
+{
+  libspectrum_snap *snap = libspectrum_snap_alloc();
+  libspectrum_byte *buffer = NULL;
+  size_t length = 0;
+  int out_flags = 0;
+  test_return_t r = TEST_FAIL;
+
+  if( !snap ) {
+    fprintf( stderr, "%s: nemoide_write_info_loss_check: snap_alloc returned NULL\n", progname );
+    return TEST_INCOMPLETE;
+  }
+
+  libspectrum_snap_set_machine( snap, LIBSPECTRUM_MACHINE_48 );
+  /* SNA and DSnap push the current PC onto the stack when writing, so a
+     plausible SP is required */
+  libspectrum_snap_set_sp( snap, 0x8000 );
+  /* The .z80 writer compresses the 48K pages directly, so provide them */
+  libspectrum_snap_set_pages( snap, 0,
+                              libspectrum_malloc( 0x4000 ) );
+  libspectrum_snap_set_pages( snap, 2,
+                              libspectrum_malloc( 0x4000 ) );
+  libspectrum_snap_set_pages( snap, 5,
+                              libspectrum_malloc( 0x4000 ) );
+  libspectrum_snap_set_nemoide_active( snap, active );
+
+  if( libspectrum_snap_write( &buffer, &length, &out_flags, snap, format,
+                              NULL, 0 ) != LIBSPECTRUM_ERROR_NONE ) {
+    fprintf( stderr, "%s: nemoide_write_info_loss_check: writing %s snapshot failed\n",
+             progname, format_name );
+    libspectrum_free( buffer );
+    libspectrum_snap_free( snap );
+    return TEST_INCOMPLETE;
+  }
+
+  libspectrum_free( buffer );
+  libspectrum_snap_free( snap );
+
+  if( active ) {
+    if( !( out_flags & LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS ) ) {
+      fprintf( stderr, "%s: nemoide_write_info_loss_check: %s snapshot with active NemoIDE should report major info loss, out_flags is 0x%08x\n",
+               progname, format_name, out_flags );
+      goto done;
+    }
+  } else {
+    if( out_flags & LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS ) {
+      fprintf( stderr, "%s: nemoide_write_info_loss_check: %s snapshot with inactive NemoIDE should not report major info loss, out_flags is 0x%08x\n",
+               progname, format_name, out_flags );
+      goto done;
+    }
+  }
+
+  r = TEST_PASS;
+
+done:
+  return r;
+}
+
+test_return_t
+write_sna_nemoide_info_loss( void )
+{
+  test_return_t r;
+
+  r = nemoide_write_info_loss_check( "SNA", LIBSPECTRUM_ID_SNAPSHOT_SNA, 1 );
+  if( r != TEST_PASS ) return r;
+  return nemoide_write_info_loss_check( "SNA", LIBSPECTRUM_ID_SNAPSHOT_SNA, 0 );
+}
+
+test_return_t
+write_dsnap_nemoide_info_loss( void )
+{
+  test_return_t r;
+
+  r = nemoide_write_info_loss_check( "DSnap", LIBSPECTRUM_ID_SNAPSHOT_DSNAP,
+                                     1 );
+  if( r != TEST_PASS ) return r;
+  return nemoide_write_info_loss_check( "DSnap", LIBSPECTRUM_ID_SNAPSHOT_DSNAP,
+                                        0 );
+}
+
+test_return_t
+write_szx_nemoide_info_loss( void )
+{
+  test_return_t r;
+
+  r = nemoide_write_info_loss_check( "SZX", LIBSPECTRUM_ID_SNAPSHOT_SZX, 1 );
+  if( r != TEST_PASS ) return r;
+  return nemoide_write_info_loss_check( "SZX", LIBSPECTRUM_ID_SNAPSHOT_SZX, 0 );
+}
+
+test_return_t
+write_z80_nemoide_info_loss( void )
+{
+  test_return_t r;
+
+  r = nemoide_write_info_loss_check( "Z80", LIBSPECTRUM_ID_SNAPSHOT_Z80, 1 );
+  if( r != TEST_PASS ) return r;
+  return nemoide_write_info_loss_check( "Z80", LIBSPECTRUM_ID_SNAPSHOT_Z80, 0 );
+}
+
+test_return_t
 snap_issue2_getter_setter( void )
 {
   /* libspectrum_snap: issue2 keyboard mode getter/setter */
