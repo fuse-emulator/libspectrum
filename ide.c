@@ -32,6 +32,7 @@
 
 typedef enum libspectrum_ide_command {
   
+  LIBSPECTRUM_IDE_COMMAND_RECALIBRATE = 0x10,
   LIBSPECTRUM_IDE_COMMAND_READ_SECTOR_RETRY = 0x20,
   LIBSPECTRUM_IDE_COMMAND_READ_SECTOR_NORETRY = 0x21,
   LIBSPECTRUM_IDE_COMMAND_WRITE_SECTOR_RETRY = 0x30,
@@ -871,6 +872,9 @@ execute_command( libspectrum_ide_channel *chn, libspectrum_byte data )
   /* Perform command */
   switch( data ) {
 
+  /* With no seek timing model, recalibration completes immediately. */
+  case LIBSPECTRUM_IDE_COMMAND_RECALIBRATE:
+    drv->status &= ~LIBSPECTRUM_IDE_STATUS_DRQ; break;
   case LIBSPECTRUM_IDE_COMMAND_READ_SECTOR_RETRY:    readsector( chn );     break;
   case LIBSPECTRUM_IDE_COMMAND_READ_SECTOR_NORETRY:  readsector( chn );     break;
   case LIBSPECTRUM_IDE_COMMAND_WRITE_SECTOR_RETRY:   writesector( chn );    break;

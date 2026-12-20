@@ -317,6 +317,27 @@ filesystem_codecs(void)
   r.close_error = 1;
   REQUIRE(!libspectrum_ide_eject_from_drive(&drive, cache)); r.close_error = 0;
   REQUIRE(!drive.disk);
+  {
+    libspectrum_ide_channel *channel = libspectrum_ide_alloc( LIBSPECTRUM_IDE_DATA16 );
+    libspectrum_byte status;
+    REQUIRE(channel);
+    REQUIRE(!libspectrum_ide_insert(channel, LIBSPECTRUM_IDE_MASTER, "ram"));
+    REQUIRE(!libspectrum_ide_reset(channel));
+    /* An unsupported command sets ERR; recalibrate clears it and completes. */
+    libspectrum_ide_write(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS, 0xff);
+    REQUIRE(libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS) & 0x01);
+    libspectrum_ide_write(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS, 0x10);
+    status = libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS);
+    REQUIRE((status & 0xc9) == 0x40); /* DRDY, no BSY, DRQ or ERR */
+    REQUIRE(!libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_ERROR_FEATURE));
+    /* Recalibrating also ends an outstanding PIO input phase. */
+    libspectrum_ide_write(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS, 0xec);
+    REQUIRE(libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS) & 0x08);
+    libspectrum_ide_write(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS, 0x10);
+    REQUIRE((libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_COMMAND_STATUS) & 0xc9) == 0x40);
+    REQUIRE(libspectrum_ide_read(channel, LIBSPECTRUM_IDE_REGISTER_DATA) == 0xff);
+    REQUIRE(!libspectrum_ide_free(channel));
+  }
   before = r.closes; r.bytes[0] = 0;
   REQUIRE(libspectrum_ide_insert_into_drive(&drive, "ram") && r.closes == before + 1 && !drive.disk);
   r.bytes[0] = 'R'; r.transfer_error = 1; before = r.closes;
