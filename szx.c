@@ -2731,6 +2731,8 @@ libspectrum_szx_read( libspectrum_snap *snap, const libspectrum_byte *buffer,
 
   flags = *buffer++;
 
+  /* The alternate timings flag is only defined for the 16K, 48K and
+     128K models; ignore it for any other model. */
   switch( machine ) {
 
   case SZX_MACHINE_16:
@@ -3018,9 +3020,19 @@ write_file_header( libspectrum_buffer *buffer, int *out_flags GCC_UNUSED,
   }
   libspectrum_buffer_write_byte( buffer, flags );
 
-  /* Flags byte */
+  /* Flags byte. The alternate timings flag is only defined for the 16K,
+     48K and 128K models; do not set it for any other model. */
   flags = 0;
-  if( libspectrum_snap_late_timings( snap ) ) flags |= ZXSTMF_ALTERNATETIMINGS;
+  switch( libspectrum_snap_machine( snap ) ) {
+  case LIBSPECTRUM_MACHINE_16:
+  case LIBSPECTRUM_MACHINE_48:
+  case LIBSPECTRUM_MACHINE_48_NTSC:
+  case LIBSPECTRUM_MACHINE_128:
+    if( libspectrum_snap_late_timings( snap ) ) flags |= ZXSTMF_ALTERNATETIMINGS;
+    break;
+  default:
+    break;
+  }
   libspectrum_buffer_write_byte( buffer, flags );
 
   return LIBSPECTRUM_ERROR_NONE;
