@@ -708,8 +708,12 @@ ide_identify_zero_configuration_word_fallback( void )
   chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
   CHECK( chn != NULL );
 
-  /* A zeroed HDF word 0 falls back to the conventional fixed-disk value. */
+  /* Both identify commands use the conventional fixed-disk fallback for a
+     zeroed HDF word 0, retaining the FATware-compatible ATAPI alias. */
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x0040 );
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATAPI );
   ide_read_data_16( chn, identity );
   CHECK( ide_get_identity_word( identity, 0 ) == 0x0040 );
 
@@ -725,6 +729,25 @@ ide_identify_zero_configuration_word_fallback( void )
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   ide_read_data_16( chn, identity );
   CHECK( ide_get_identity_word( identity, 0 ) == 0x8123 );
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATAPI );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x8123 );
+
+  libspectrum_ide_free( chn ); chn = NULL;
+
+  /* A non-zero word with bit 14 set must also be preserved, without
+     forcing the historical fixed-device bit 6 to one. */
+  CHECK_TEST( ide_image_set_identity_word( filename, 0, 0x4000 ) );
+
+  chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
+  CHECK( chn != NULL );
+
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x4000 );
+  ide_issue_command( chn, TEST_IDE_IDENTIFY_ATAPI );
+  ide_read_data_16( chn, identity );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x4000 );
 
   r = TEST_PASS;
 

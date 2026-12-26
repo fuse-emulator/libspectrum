@@ -763,12 +763,14 @@ identifydevice( libspectrum_ide_channel *chn )
   memcpy( &chn->buffer[0], &drv->hdf.drive_identity[0], 0x6a );
 
   /* Word 0 (general configuration): some drivers may reject a zero word 0
-     as a garbage-identify sanity, yet an HDF image may have a zeroed word 0.
+     as a garbage-identify sanity check, yet an HDF image may have a zeroed
+     word 0.
      Substitute the conventional fixed-disk value 0x0040 (bit 6, "not removable
      controller and/or device") only for a zeroed word.
      Do not modify a non-zero word: bit 15 identifies a packet device, bit 14
      is vendor-specific in ATA-2 and retired in ATA/ATAPI-6, and even bit 6 is
-     obsolete in ATA-6, so none of these bits is mandatory. */
+     obsolete in ATA-6. There is no requirement to force bit 14 or bit 6
+     to one. */
   if( GET_WORD( chn->buffer, 0 ) == 0 ) {
     SET_WORD( chn->buffer, 0, 0x0040 );
   }
