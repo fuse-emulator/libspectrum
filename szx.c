@@ -1776,10 +1776,12 @@ read_rom_chunk( libspectrum_snap *snap, libspectrum_word version GCC_UNUSED,
   switch ( libspectrum_snap_machine( snap ) ) {
   case LIBSPECTRUM_MACHINE_16:
   case LIBSPECTRUM_MACHINE_48:
+  case LIBSPECTRUM_MACHINE_48_NTSC:
   case LIBSPECTRUM_MACHINE_TC2048:
     retval = szx_extract_roms( snap, rom_data, expected_length, 0x4000 );
     break;
   case LIBSPECTRUM_MACHINE_128:
+  case LIBSPECTRUM_MACHINE_128E:
   case LIBSPECTRUM_MACHINE_PLUS2:
   case LIBSPECTRUM_MACHINE_SE:
     retval = szx_extract_roms( snap, rom_data, expected_length, 0x8000 );
@@ -1790,8 +1792,7 @@ read_rom_chunk( libspectrum_snap *snap, libspectrum_word version GCC_UNUSED,
     retval = szx_extract_roms( snap, rom_data, expected_length, 0x10000 );
     break;
   case LIBSPECTRUM_MACHINE_PENT:
-    /* FIXME: This is a conflict with Fuse - szx specs say Pentagon 128k snaps
-       will total 32k, Fuse also has the 'gluck.rom' */
+    /* TR-DOS is stored separately in the B128 chunk. */
     retval = szx_extract_roms( snap, rom_data, expected_length, 0x8000 );
     break;
   case LIBSPECTRUM_MACHINE_TC2068:
@@ -1799,9 +1800,14 @@ read_rom_chunk( libspectrum_snap *snap, libspectrum_word version GCC_UNUSED,
     retval = szx_extract_roms( snap, rom_data, expected_length, 0x6000 );
     break;
   case LIBSPECTRUM_MACHINE_SCORP:
+    retval = szx_extract_roms( snap, rom_data, expected_length, 0x10000 );
+    break;
   case LIBSPECTRUM_MACHINE_PENT512:
   case LIBSPECTRUM_MACHINE_PENT1024:
-    retval = szx_extract_roms( snap, rom_data, expected_length, 0x10000 );
+    /* The larger Pentagon models add the Mr Gluk service ROM to the two
+       BASIC ROMs. TR-DOS is stored separately in B128. This 48 KiB layout
+       was chosen in fuse-emulator-devel, "ZXSTROM SZX block", March 2008. */
+    retval = szx_extract_roms( snap, rom_data, expected_length, 0xc000 );
     break;
   default:
     libspectrum_print_error( LIBSPECTRUM_ERROR_UNKNOWN,

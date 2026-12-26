@@ -37,6 +37,177 @@
 #include "common.h"
 #include "test.h"
 
+/* References for the ROM layout tests below:
+
+   [1] ZXSTROM, zx-state specification 1.5, revision c4287de:
+       https://www.spectaculator.com/docs/zx-state/custom_rom.html
+       Specifies 32 KiB for Pentagon 128 and 64 KiB for Scorpion, ascending
+       bank concatenation, a WORD flags field and DWORD uncompressed size,
+       and either raw bytes or zlib compression (ZXSTRF_COMPRESSED).
+
+   [2] zx-state header, same specification revision:
+       https://www.spectaculator.com/docs/zx-state/header.html
+       Defines model IDs 7 (Pentagon 128), 10 (Scorpion), 13/14 (Pentagon
+       512/1024), 15 (48K NTSC), and 16 (128Ke); the last two require v1.4.
+       Their 16/32 KiB ROM sizes below follow their 48K/128K base models;
+       [1] does not list these variants separately.
+
+   [3] "ZXSTROM SZX block", fuse-emulator-devel, March 2008:
+       https://sourceforge.net/p/fuse-emulator/mailman/message/18968810/
+       Jonathan Needle confirms Spectaculator rejects a 48 KiB Pentagon 128
+       ROM image. Fred's follow-up on 30 March explicitly proposes 32 KiB
+       for Pentagon 128, retaining Mr Gluk on Pentagon 512/1024, which will
+       "write 48K of ROM when customised":
+       https://sourceforge.net/p/fuse-emulator/mailman/message/18970536/
+       Thus the 48 KiB large-Pentagon layout is a historical Fuse convention,
+       not a size documented by the ZXSTROM table in [1].
+
+   [4] ZXSTBETA128:
+       https://www.spectaculator.com/docs/zx-state/beta128.html
+       Allows a separate 16 KiB custom TR-DOS ROM in B128. This does not
+       reduce the specified Scorpion ZXSTROM size to 48 KiB.
+
+   The patterned banks test byte preservation and concatenation order, not
+   which BASIC/monitor/TR-DOS image Fuse maps to each bank. Both compression
+   modes below are permitted by [1]. */
+test_return_t
+szx_rom_layout_roundtrip( void )
+{
+  static const struct {
+    libspectrum_machine machine;
+    int banks;
+  } layouts[] = {
+    { LIBSPECTRUM_MACHINE_48_NTSC, 1 }, /* Base-model size; see [2]. */
+    { LIBSPECTRUM_MACHINE_128E, 2 },    /* Base-model size; see [2]. */
+    { LIBSPECTRUM_MACHINE_PENT, 2 },    /* [1], confirmed by [3]. */
+    { LIBSPECTRUM_MACHINE_SCORP, 4 },   /* [1]; also see [4]. */
+    { LIBSPECTRUM_MACHINE_PENT512, 3 }, /* Historical convention [3]. */
+    { LIBSPECTRUM_MACHINE_PENT1024, 3 }, /* Historical convention [3]. */
+  };
+  size_t n, j;
+  int mode, i, failed = 0;
+
+  for( n = 0; n < ARRAY_SIZE( layouts ); n++ ) {
+    for( mode = 0; mode < 2; mode++ ) {
+      libspectrum_snap *snap = libspectrum_snap_alloc();
+      libspectrum_snap *decoded = libspectrum_snap_alloc();
+      libspectrum_byte *buffer = NULL;
+      size_t length = 0;
+      int out_flags = 0;
+      int flags = LIBSPECTRUM_FLAG_SNAPSHOT_NO_COMPRESSION;
+
+#ifndef HAVE_ZLIB_H
+      if( mode ) {
+        libspectrum_snap_free( decoded );
+        libspectrum_snap_free( snap );
+        continue;
+      }
+#endif
+      if( mode ) flags = LIBSPECTRUM_FLAG_SNAPSHOT_ALWAYS_COMPRESS;
+      libspectrum_snap_set_machine( snap, layouts[n].machine );
+      libspectrum_snap_set_custom_rom( snap, 1 );
+      libspectrum_snap_set_custom_rom_pages( snap, layouts[n].banks );
+      for( i = 0; i < layouts[n].banks; i++ ) {
+        libspectrum_byte *rom = libspectrum_new( libspectrum_byte, 0x4000 );
+        for( j = 0; j < 0x4000; j++ ) rom[j] = ( j * 17 + i * 53 ) & 0xff;
+        libspectrum_snap_set_roms( snap, i, rom );
+        libspectrum_snap_set_rom_length( snap, i, 0x4000 );
+      }
+      if( libspectrum_snap_write( &buffer, &length, &out_flags, snap,
+                                  LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL, flags ) ||
+          ( out_flags & LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS ) ||
+          libspectrum_snap_read( decoded, buffer, length,
+                                 LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL ) ||
+          libspectrum_snap_machine( decoded ) != layouts[n].machine ||
+          !libspectrum_snap_custom_rom( decoded ) ||
+          libspectrum_snap_custom_rom_pages( decoded ) !=
+            (size_t)layouts[n].banks ) {
+        failed = 1;
+      } else {
+        for( i = 0; i < layouts[n].banks; i++ )
+          if( libspectrum_snap_rom_length( decoded, i ) != 0x4000 ||
+              !libspectrum_snap_roms( decoded, i ) ||
+              memcmp( libspectrum_snap_roms( snap, i ),
+                      libspectrum_snap_roms( decoded, i ), 0x4000 ) ) failed = 1;
+      }
+      libspectrum_free( buffer );
+      libspectrum_snap_free( decoded );
+      libspectrum_snap_free( snap );
+      if( failed ) {
+        fprintf( stderr, "ROM roundtrip: machine=%d banks=%d compression=%d\n",
+                 (int)layouts[n].machine, layouts[n].banks, mode );
+        return TEST_FAIL;
+      }
+    }
+  }
+  return TEST_PASS;
+}
+
+/* Hand-built, uncompressed SZX ROM chunks: do not use the snapshot writer
+   to determine which ROM sizes the reader should accept. References [1]-[3]
+   above supply the literal field layout, model IDs and expected sizes.
+   The negative cases enforce libspectrum's strict model-specific size policy;
+   for Pentagon 512/1024 this is the historical convention [3], not an explicit
+   requirement in [1]. They must not legitimize a 48 KiB Scorpion image or
+   unverified four-bank Pentagon 512/1024 images merely by round-tripping. */
+test_return_t
+szx_rom_layout_read( void )
+{
+  static const struct {
+    libspectrum_byte model_id;
+    int banks;
+  } layouts[] = { { 7, 2 }, { 10, 4 }, { 13, 3 }, { 14, 3 },
+                  { 15, 1 }, { 16, 2 } };
+  size_t n, i;
+  int banks;
+
+  for( n = 0; n < ARRAY_SIZE( layouts ); n++ ) {
+    for( banks = 1; banks <= 4; banks++ ) {
+      size_t rom_length = banks * 0x4000;
+      size_t chunk_length = 6 + rom_length;
+      size_t length = 16 + chunk_length;
+      libspectrum_byte *buffer = libspectrum_new0( libspectrum_byte, length );
+      libspectrum_snap *snap = libspectrum_snap_alloc();
+      libspectrum_error error;
+      int failed = 0;
+
+      memcpy( buffer, "ZXST\001\004", 6 );
+      buffer[6] = layouts[n].model_id;
+      memcpy( buffer + 8, "ROM\0", 4 );
+      for( i = 0; i < 4; i++ ) {
+        buffer[12 + i] = ( chunk_length >> ( i * 8 ) ) & 0xff;
+        buffer[18 + i] = ( rom_length >> ( i * 8 ) ) & 0xff;
+      }
+      for( i = 0; i < rom_length; i++ )
+        buffer[22 + i] = ( i / 0x4000 ) * 53 + ( i & 0xff );
+      error = libspectrum_snap_read( snap, buffer, length,
+                                     LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL );
+      if( banks == layouts[n].banks ) {
+        if( error || !libspectrum_snap_custom_rom( snap ) ||
+            libspectrum_snap_custom_rom_pages( snap ) != (size_t)banks ) {
+          failed = 1;
+        } else {
+          for( i = 0; i < (size_t)banks; i++ )
+            if( libspectrum_snap_rom_length( snap, i ) != 0x4000 ||
+                !libspectrum_snap_roms( snap, i ) ||
+                memcmp( libspectrum_snap_roms( snap, i ),
+                        buffer + 22 + i * 0x4000, 0x4000 ) ) failed = 1;
+        }
+      } else if( error == LIBSPECTRUM_ERROR_NONE ) {
+        failed = 1;
+      }
+      libspectrum_snap_free( snap );
+      libspectrum_free( buffer );
+      if( failed ) {
+        fprintf( stderr, "ROM read: model ID=%u banks=%d\n",
+                 layouts[n].model_id, banks );
+        return TEST_FAIL;
+      }
+    }
+  }
+  return TEST_PASS;
+}
+
 typedef struct szx_chunk_t {
   libspectrum_byte *data;
   size_t length;
