@@ -2764,6 +2764,26 @@ libspectrum_szx_read( libspectrum_snap *snap, const libspectrum_byte *buffer,
   }
 
   libspectrum_free( ctx );
+
+  /* Scorpion's ZXSTROM bank 3 is the built-in TR-DOS ROM. Also expose it
+     through the format-neutral Beta ROM field, so callers need not know
+     the SZX bank layout. Keep the four machine banks for existing callers.
+     Resolve this after all chunks: an explicit connected B128 custom ROM
+     overrides the built-in image, regardless of chunk order. */
+  if( machine == SZX_MACHINE_SCORPION &&
+      libspectrum_snap_custom_rom( snap ) &&
+      libspectrum_snap_custom_rom_pages( snap ) == 4 &&
+      !( libspectrum_snap_beta_active( snap ) &&
+         libspectrum_snap_beta_custom_rom( snap ) &&
+         libspectrum_snap_beta_rom( snap, 0 ) ) ) {
+    libspectrum_byte *rom = libspectrum_new( libspectrum_byte, 0x4000 );
+    memcpy( rom, libspectrum_snap_roms( snap, 3 ), 0x4000 );
+    libspectrum_free( libspectrum_snap_beta_rom( snap, 0 ) );
+    libspectrum_snap_set_beta_rom( snap, 0, rom );
+    /* Do not invent controller state when there was no B128 block. */
+    libspectrum_snap_set_beta_custom_rom( snap, 1 );
+  }
+
   return LIBSPECTRUM_ERROR_NONE;
 }
 
@@ -3287,9 +3307,23 @@ write_rom_chunk( libspectrum_buffer *buffer, libspectrum_buffer *block_data,
   libspectrum_buffer *data, *rom_buffer;
   int flags = 0;
   int use_compression;
+  size_t rom_count = libspectrum_snap_custom_rom_pages( snap );
+  int append_beta_rom =
+    libspectrum_snap_machine( snap ) == LIBSPECTRUM_MACHINE_SCORP &&
+    rom_count == 3 && libspectrum_snap_beta_active( snap ) &&
+    libspectrum_snap_beta_custom_rom( snap ) &&
+    libspectrum_snap_beta_rom( snap, 0 );
 
-  for( i = 0; i< libspectrum_snap_custom_rom_pages( snap ); i++ ) {
+  for( i = 0; i < rom_count; i++ ) {
     data_length += libspectrum_snap_rom_length( snap, i );
+  }
+
+  /* Callers can capture Scorpion's home ROMs and built-in TR-DOS separately.
+     SZX requires one four-bank, 64 KiB machine image. Translate here without
+     changing the caller's snapshot; already-complete images remain valid. */
+  if( append_beta_rom ) {
+    rom_count++;
+    data_length += 0x4000;
   }
 
   /* Check that we have the expected number of ROMs per the machine type */
@@ -3348,8 +3382,7 @@ write_rom_chunk( libspectrum_buffer *buffer, libspectrum_buffer *block_data,
     break;
   case LIBSPECTRUM_MACHINE_SCORP:
     /* 4 ROMs = 64k */
-    if( ( libspectrum_snap_custom_rom_pages( snap ) != 4 ||
-          data_length != 0x10000 ) ) {
+    if( rom_count != 4 || data_length != 0x10000 ) {
       *out_flags |= LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS;
       return LIBSPECTRUM_ERROR_NONE;
     }
@@ -3368,6 +3401,10 @@ write_rom_chunk( libspectrum_buffer *buffer, libspectrum_buffer *block_data,
     libspectrum_buffer_write( data, libspectrum_snap_roms( snap, i ),
                               libspectrum_snap_rom_length( snap, i ) );
   }
+
+  if( append_beta_rom )
+    libspectrum_buffer_write( data, libspectrum_snap_beta_rom( snap, 0 ),
+                              0x4000 );
 
   rom_buffer = libspectrum_buffer_alloc();
   use_compression = compress_data( rom_buffer,

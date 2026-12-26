@@ -183,6 +183,8 @@ test_return_t csw_to_tzx_csw_with_polarity( void );
 test_return_t scale_only_rle_to_tzx_direct_recording( void );
 test_return_t szx_rom_layout_roundtrip( void );
 test_return_t szx_rom_layout_read( void );
+test_return_t szx_scorpion_rom_capture( void );
+test_return_t szx_scorpion_beta_restore( void );
 test_return_t write_szx_z80r_chunk( void );
 test_return_t write_szx_spcr_chunk( void );
 test_return_t write_szx_joy_chunk( void );

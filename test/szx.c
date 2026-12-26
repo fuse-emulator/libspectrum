@@ -268,6 +268,181 @@ find_szx_chunk( libspectrum_byte *in_buffer, size_t in_buffer_length,
   return NULL;
 }
 
+/* [1] requires four Scorpion wire banks, but a caller may capture its three
+   home ROMs and built-in Beta ROM separately. This is an API representation,
+   not an alternative SZX layout. The writer must not mutate that capture. */
+test_return_t
+szx_scorpion_rom_capture( void )
+{
+  int mode, with_beta, i;
+  size_t j;
+
+  for( mode = 0; mode < 2; mode++ ) {
+#ifndef HAVE_ZLIB_H
+    if( mode ) continue;
+#endif
+    for( with_beta = 0; with_beta < 2; with_beta++ ) {
+      libspectrum_snap *snap = libspectrum_snap_alloc();
+      libspectrum_snap *decoded = libspectrum_snap_alloc();
+      libspectrum_byte *buffer = NULL;
+      size_t length = 0;
+      int out_flags = 0, failed = 0;
+      int flags = mode ? LIBSPECTRUM_FLAG_SNAPSHOT_ALWAYS_COMPRESS :
+                         LIBSPECTRUM_FLAG_SNAPSHOT_NO_COMPRESSION;
+      szx_chunk_t *chunk = NULL;
+
+      libspectrum_snap_set_machine( snap, LIBSPECTRUM_MACHINE_SCORP );
+      libspectrum_snap_set_custom_rom( snap, 1 );
+      libspectrum_snap_set_custom_rom_pages( snap, 3 );
+      for( i = 0; i < 3; i++ ) {
+        libspectrum_byte *rom = libspectrum_new( libspectrum_byte, 0x4000 );
+        memset( rom, 0x41 + i, 0x4000 );
+        libspectrum_snap_set_roms( snap, i, rom );
+        libspectrum_snap_set_rom_length( snap, i, 0x4000 );
+      }
+      if( with_beta ) {
+        libspectrum_byte *rom = libspectrum_new( libspectrum_byte, 0x4000 );
+        memset( rom, 0xb7, 0x4000 );
+        libspectrum_snap_set_beta_rom( snap, 0, rom );
+        libspectrum_snap_set_beta_active( snap, 1 );
+        libspectrum_snap_set_beta_custom_rom( snap, 1 );
+      }
+      if( libspectrum_snap_write( &buffer, &length, &out_flags, snap,
+                                  LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL, flags ) ) {
+        failed = 1;
+      } else {
+        chunk = find_szx_chunk( buffer, length, "ROM\0" );
+        if( with_beta ) {
+          if( !chunk ||
+              ( out_flags & LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS ) ||
+              libspectrum_snap_read( decoded, buffer, length,
+                                     LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL ) ||
+              libspectrum_snap_custom_rom_pages( decoded ) != 4 ) {
+            failed = 1;
+          } else {
+            for( i = 0; i < 4; i++ ) {
+              libspectrum_byte *rom = libspectrum_snap_roms( decoded, i );
+              if( !rom || libspectrum_snap_rom_length( decoded, i ) != 0x4000 ) {
+                failed = 1;
+                continue;
+              }
+              for( j = 0; j < 0x4000; j++ )
+                if( rom[j] != ( i == 3 ? 0xb7 : 0x41 + i ) ) failed = 1;
+            }
+            if( !mode ) {
+              /* Independent raw expectation: flags=0, size=65536, followed
+                 by BASIC128, BASIC48, monitor, then the separate TR-DOS. */
+              static const libspectrum_byte prefix[] = { 0, 0, 0, 0, 1, 0 };
+              if( chunk->length != 6 + 0x10000 ||
+                  memcmp( chunk->data, prefix, sizeof( prefix ) ) ) {
+                failed = 1;
+              } else {
+                for( j = 0; j < 0x10000; j++ )
+                  if( chunk->data[6 + j] !=
+                      ( j >= 0xc000 ? 0xb7 : 0x41 + j / 0x4000 ) ) failed = 1;
+              }
+            }
+          }
+        } else if( chunk ||
+                   !( out_flags & LIBSPECTRUM_FLAG_SNAPSHOT_MAJOR_INFO_LOSS ) ) {
+          /* Missing TR-DOS must not produce a short or padded ROM image. */
+          failed = 1;
+        }
+      }
+      if( libspectrum_snap_custom_rom_pages( snap ) != 3 ||
+          libspectrum_snap_roms( snap, 3 ) ||
+          libspectrum_snap_beta_active( snap ) != with_beta ||
+          libspectrum_snap_beta_custom_rom( snap ) != with_beta ) failed = 1;
+      for( i = 0; i < 3; i++ )
+        for( j = 0; j < 0x4000; j++ )
+          if( libspectrum_snap_roms( snap, i )[j] != 0x41 + i ) failed = 1;
+      if( with_beta )
+        for( j = 0; j < 0x4000; j++ )
+          if( libspectrum_snap_beta_rom( snap, 0 )[j] != 0xb7 ) failed = 1;
+      if( chunk ) {
+        libspectrum_free( chunk->data );
+        libspectrum_free( chunk );
+      }
+      libspectrum_free( buffer );
+      libspectrum_snap_free( decoded );
+      libspectrum_snap_free( snap );
+      if( failed ) return TEST_FAIL;
+    }
+  }
+  return TEST_PASS;
+}
+
+/* Raw fixtures establish read-side adaptation independently of the writer.
+   [1] fixes the four-bank machine image; [4] allows a separate custom TR-DOS
+   override. Giving that explicit device ROM priority is libspectrum policy,
+   not a precedence rule specified by those documents. */
+test_return_t
+szx_scorpion_beta_restore( void )
+{
+  int mode, order;
+  size_t i;
+  const size_t rom_size = 8 + 6 + 0x10000;
+
+  for( mode = 0; mode < 3; mode++ ) {
+    for( order = 0; order < 2; order++ ) {
+      size_t beta_size = mode ? 8 + 10 + ( mode == 2 ? 0x4000 : 0 ) : 0;
+      size_t length = 8 + rom_size + beta_size;
+      libspectrum_byte *buffer = libspectrum_new0( libspectrum_byte, length );
+      libspectrum_byte *rom = buffer + 8 + ( order ? beta_size : 0 );
+      libspectrum_byte *beta = buffer + 8 + ( order ? 0 : rom_size );
+      libspectrum_snap *snap = libspectrum_snap_alloc();
+      libspectrum_byte expected = mode == 2 ? 0xd5 : 0x73;
+      int failed = 0;
+
+      memcpy( buffer, "ZXST\001\004\012\000", 8 );
+      memcpy( rom, "ROM\000\006\000\001\000\000\000\000\000\001\000", 14 );
+      for( i = 0; i < 0x10000; i++ ) rom[14 + i] = 0x70 + i / 0x4000;
+      if( mode ) {
+        memcpy( beta, "B128", 4 );
+        for( i = 0; i < 4; i++ )
+          beta[4 + i] = ( ( beta_size - 8 ) >> ( i * 8 ) ) & 0xff;
+        beta[8] = mode == 2 ? 0x17 : 0x15; /* connected, paged, seek lower */
+        beta[12] = 2;
+        beta[13] = 0x93; beta[14] = 0x27; beta[15] = 5;
+        beta[16] = 0x81; beta[17] = 0x44;
+        if( mode == 2 ) memset( beta + 18, 0xd5, 0x4000 );
+      }
+      if( libspectrum_snap_read( snap, buffer, length,
+                                 LIBSPECTRUM_ID_SNAPSHOT_SZX, NULL ) ||
+          libspectrum_snap_custom_rom_pages( snap ) != 4 ||
+          libspectrum_snap_beta_active( snap ) != ( mode != 0 ) ||
+          !libspectrum_snap_beta_custom_rom( snap ) ||
+          !libspectrum_snap_beta_rom( snap, 0 ) ||
+          !libspectrum_snap_roms( snap, 3 ) ) {
+        failed = 1;
+      } else {
+        /* Preserve the historical four-bank machine-ROM API, and give the
+           Beta field its own owned copy rather than aliasing machine data.
+           Absent B128 must not synthesize controller state (or drive count). */
+        if( !mode && libspectrum_snap_beta_drive_count( snap ) ) failed = 1;
+        for( i = 0; i < 0x4000; i++ )
+          if( libspectrum_snap_beta_rom( snap, 0 )[i] != expected ||
+              libspectrum_snap_roms( snap, 3 )[i] != 0x73 ) failed = 1;
+        libspectrum_snap_beta_rom( snap, 0 )[0] ^= 0xff;
+        if( libspectrum_snap_roms( snap, 3 )[0] != 0x73 ) failed = 1;
+        if( mode && ( !libspectrum_snap_beta_paged( snap ) ||
+                      libspectrum_snap_beta_drive_count( snap ) != 2 ||
+                      libspectrum_snap_beta_system( snap ) != 0x93 ||
+                      libspectrum_snap_beta_track( snap ) != 0x27 ||
+                      libspectrum_snap_beta_sector( snap ) != 5 ||
+                      libspectrum_snap_beta_data( snap ) != 0x81 ||
+                      libspectrum_snap_beta_status( snap ) != 0x44 ||
+                      libspectrum_snap_beta_direction( snap ) != 0 ) )
+          failed = 1;
+      }
+      libspectrum_snap_free( snap );
+      libspectrum_free( buffer );
+      if( failed ) return TEST_FAIL;
+    }
+  }
+  return TEST_PASS;
+}
+
 static test_return_t
 szx_write_block_test_with_flags( const char *id, libspectrum_machine machine,
     int flags, void (*setter)( libspectrum_snap* ),
