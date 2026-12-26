@@ -405,7 +405,7 @@ test_description tests[] = {
   TEST_ENTRY( ide_insert_reset_and_eject, "IDE insert, reset signature and eject across master/slave" ),
   TEST_ENTRY( ide_identify_device_fields, "IDE IDENTIFY DEVICE reports HDF geometry and capacity" ),
   TEST_ENTRY( ide_identify_without_lba_and_unknown_command, "IDE IDENTIFY without LBA and unsupported commands" ),
-  TEST_ENTRY( ide_identify_forces_configuration_word_bits, "IDE IDENTIFY forces configuration word 0 bits 15 and 14" ),
+  TEST_ENTRY( ide_identify_zero_configuration_word_fallback, "IDE IDENTIFY falls back to 0x0040 for a zero configuration word" ),
   TEST_ENTRY( ide_execute_device_diagnostic, "IDE EXECUTE DEVICE DIAGNOSTIC across master/slave presence" ),
   TEST_ENTRY( ide_read_sector_chs_and_multiblock, "IDE CHS single and multiblock sector reads" ),
   TEST_ENTRY( ide_read_sector_lba_and_bounds, "IDE LBA sector reads, increments and out-of-range errors" ),

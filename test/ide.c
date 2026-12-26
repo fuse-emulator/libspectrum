@@ -695,7 +695,7 @@ done:
 }
 
 test_return_t
-ide_identify_forces_configuration_word_bits( void )
+ide_identify_zero_configuration_word_fallback( void )
 {
   const char *filename = "test-ide-identify-word0.hdf";
   libspectrum_ide_channel *chn = NULL;
@@ -708,15 +708,15 @@ ide_identify_forces_configuration_word_bits( void )
   chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
   CHECK( chn != NULL );
 
-  /* A zeroed HDF word 0 must come back with bit 14 set and bit 15 clear. */
+  /* A zeroed HDF word 0 falls back to the conventional fixed-disk value. */
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   ide_read_data_16( chn, identity );
-  CHECK( ide_get_identity_word( identity, 0 ) == 0x4000 );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x0040 );
 
   libspectrum_ide_free( chn ); chn = NULL;
 
-  /* The other configuration bits must be preserved: input 0x8123 has bit 15
-     set and bit 14 clear, so the returned word must be 0x4123. */
+  /* A non-zero configuration word is returned unchanged, including bit 15
+     and bit 14. */
   CHECK_TEST( ide_image_set_identity_word( filename, 0, 0x8123 ) );
 
   chn = ide_channel_with_image( filename, LIBSPECTRUM_IDE_DATA16 );
@@ -724,7 +724,7 @@ ide_identify_forces_configuration_word_bits( void )
 
   ide_issue_command( chn, TEST_IDE_IDENTIFY_ATA );
   ide_read_data_16( chn, identity );
-  CHECK( ide_get_identity_word( identity, 0 ) == 0x4123 );
+  CHECK( ide_get_identity_word( identity, 0 ) == 0x8123 );
 
   r = TEST_PASS;
 

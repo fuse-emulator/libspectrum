@@ -483,7 +483,7 @@ test_return_t ide_insert_rejects_invalid_hdf( void );
 test_return_t ide_insert_reset_and_eject( void );
 test_return_t ide_identify_device_fields( void );
 test_return_t ide_identify_without_lba_and_unknown_command( void );
-test_return_t ide_identify_forces_configuration_word_bits( void );
+test_return_t ide_identify_zero_configuration_word_fallback( void );
 test_return_t ide_execute_device_diagnostic( void );
 test_return_t ide_read_sector_chs_and_multiblock( void );
 test_return_t ide_read_sector_lba_and_bounds( void );

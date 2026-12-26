@@ -762,14 +762,16 @@ identifydevice( libspectrum_ide_channel *chn )
   memset( &chn->buffer[0], 0, 512 );
   memcpy( &chn->buffer[0], &drv->hdf.drive_identity[0], 0x6a );
 
-  /* Word 0 (general configuration): per ATA-2 to ATA-6, bit 15 shall be
-     clear for a non-packet ATA device and bit 14 shall be set to one, so
-     a real drive never reports 0x0000 here. Several drivers use a zero
-     word 0 as a garbage-identify sanity check and reject the device, and
-     some HDF images carry a zeroed word 0; restore the spec-mandated bits
-     rather than replaying that content verbatim. */
-  chn->buffer[ 1 ] &= 0x7f;
-  chn->buffer[ 1 ] |= 0x40;
+  /* Word 0 (general configuration): some drivers may reject a zero word 0
+     as a garbage-identify sanity, yet an HDF image may have a zeroed word 0.
+     Substitute the conventional fixed-disk value 0x0040 (bit 6, "not removable
+     controller and/or device") only for a zeroed word.
+     Do not modify a non-zero word: bit 15 identifies a packet device, bit 14
+     is vendor-specific in ATA-2 and retired in ATA/ATAPI-6, and even bit 6 is
+     obsolete in ATA-6, so none of these bits is mandatory. */
+  if( GET_WORD( chn->buffer, 0 ) == 0 ) {
+    SET_WORD( chn->buffer, 0, 0x0040 );
+  }
     
   /* Fill in fields that lie beyond the end of the HDF header */
   /* Field validity */
